@@ -106,6 +106,8 @@ wants either, clone from GitHub on the Mac and `git pull` instead of rsyncing.
   the component.
 - **A container's shape change needs its contents rechecked.** Two of that
   day's UI bugs were caused by the previous fix in the same area.
+- A debug build can send its own logs: POST them to `herald devlog url <app>` and read
+  them with `herald devlog show <app>`, instead of asking the user to paste them.
 - Screenshots and simulators cannot see a real device. Say plainly what has
   only been verified in a simulator.
 
