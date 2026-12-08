@@ -1,7 +1,7 @@
 """Sending an app to Apple's review queue, after a tap on exactly what Apple would receive."""
 from ios_asc.client import AscError, Client
 from ios_asc.review import readiness, submit
-from ios_asc import withdraw
+from ios_asc import offercode, withdraw
 
 
 def _check(p):
@@ -32,6 +32,10 @@ def perform(p):
 
 KINDS = {
     "ios.submit-review": (render, perform),
+    "ios.offer-code": (
+        lambda p: offercode.render(Client(), p),
+        lambda p: offercode.perform(Client(), p),
+    ),
     "ios.withdraw-review": (
         lambda p: withdraw.render(Client(), p),
         lambda p: withdraw.perform(Client(), p),

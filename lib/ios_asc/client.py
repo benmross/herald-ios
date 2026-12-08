@@ -24,7 +24,8 @@ HOME = pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald
 DRAFT_WRITES = ("appStoreVersionLocalizations", "appInfoLocalizations", "appStoreVersions",
                 "appScreenshotSets", "appScreenshots", "appStoreReviewDetails",
                 "ageRatingDeclarations")
-RED_WRITES = ("reviewSubmissions", "reviewSubmissionItems")
+RED_WRITES = ("reviewSubmissions", "reviewSubmissionItems",
+              "inAppPurchaseOfferCodes", "inAppPurchaseOfferCodeCustomCodes")
 
 
 class AscError(RuntimeError):
@@ -67,7 +68,7 @@ class Client:
         if kind in RED_WRITES:
             from herald import red
             if red.acting() is None:
-                raise AscError(f"{kind} is only written by an approved ios.submit-review")
+                raise AscError(f"{kind} is only written by an approved red action")
         elif kind not in DRAFT_WRITES:
             raise AscError(f"writes to {kind} are not allowed here")
         elif method == "DELETE" and kind != "appScreenshots":
