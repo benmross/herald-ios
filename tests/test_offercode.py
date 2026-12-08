@@ -9,8 +9,8 @@ from ios_asc.client import Client, AscError
 from ios_asc import offercode
 
 PAYLOAD = {"app_id": "1", "iap_id": "2", "codes": [
-    {"offer": "Sam", "code": "SAM", "limit": 100},
-    {"offer": "Nyla", "code": "NYLA", "limit": 100}]}
+    {"offer": "Sam", "code": "SAM", "limit": 500},
+    {"offer": "Nyla", "code": "NYLA", "limit": 500}]}
 
 
 class Offline(Client):

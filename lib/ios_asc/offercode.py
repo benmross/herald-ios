@@ -10,7 +10,8 @@ import re
 from .client import AscError
 
 CODE = re.compile(r"^[A-Za-z0-9]{1,64}$")
-MAX_LIMIT = 25000
+#: Apple accepts only these redemption limits for a custom code (409 UNSUPPORTED_NUMBER_OF_CODES, 8 Dec 2026).
+LIMITS = (500, 1000, 1500, 2000, 2500, 5000, 7500, 10000, 15000, 20000, 25000)
 
 
 def _check(p):
@@ -27,8 +28,8 @@ def _check(p):
             raise ValueError("offer name must be 1 to 64 characters")
         if not isinstance(c["code"], str) or not CODE.match(c["code"]):
             raise ValueError(f"custom code {c['code']!r} must be 1 to 64 letters or digits")
-        if not isinstance(c["limit"], int) or not 1 <= c["limit"] <= MAX_LIMIT:
-            raise ValueError(f"limit must be 1 to {MAX_LIMIT}")
+        if c["limit"] not in LIMITS:
+            raise ValueError(f"limit must be one of {', '.join(map(str, LIMITS))}")
         if c["code"].upper() in seen:
             raise ValueError(f"code {c['code']} appears twice")
         seen.add(c["code"].upper())

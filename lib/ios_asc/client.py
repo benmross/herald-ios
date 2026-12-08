@@ -53,7 +53,7 @@ class Client:
             with urllib.request.urlopen(req, timeout=60) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
-            raise AscError(f"{method} {path}: {e.code} {e.read().decode()[:600]}") from None
+            raise AscError(f"{method} {path}: {e.code} {e.read().decode()[:3000]}") from None
         return json.loads(raw) if raw else {}
 
     def get(self, path: str) -> dict:
