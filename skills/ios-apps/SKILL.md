@@ -81,6 +81,18 @@ Otherwise:
   happens, and `git log` is the cheapest handoff to the next session. The
   session that wrote Emulsion wrote the entire app and committed nothing.
 
+## Dialogs on iOS 26
+
+**Attach `.confirmationDialog` to the button that opens it, never to a screen or
+container.** Since iOS 26 an action sheet on iPhone is a popover pointing at the view
+the modifier hangs off. Attached to a whole screen, it points at that screen's frame and
+lands somewhere arbitrary: over a Start button, mid-list. It looked right on earlier
+iOS (a bottom sheet ignores its anchor), which is why code written before iOS 26 and
+simulator checks of a different screen miss it. Bubble Wrapped hit it twice (party's
+End the party, Settings' Erase everything, fixed 9 Dec 2026). `.alert` is centred and
+unaffected. As a popover the cancel button isn't shown; a tap outside cancels. Before
+shipping: `grep -rn confirmationDialog` and check each sits on its button.
+
 ## The loop
 
 ```bash
