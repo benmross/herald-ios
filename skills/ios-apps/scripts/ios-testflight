@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""ios-testflight <repo> --project <path/App.xcodeproj> --scheme <Scheme> [options]
+
+Asks the user for one tap, then builds the checkout's current commit on the build Mac,
+signs it (lib/ios_asc/signing.py), checks it and uploads it to TestFlight. The commit
+must be committed; the tap names it.
+
+  --build N          build number (default: one above the app's highest in App Store Connect)
+  --set KEY=VALUE    an extra build setting, repeatable
+  --remote-dir D     folder on the Mac under ~ (default Developer/<repo name>-release)
+  --exclude PATTERN  an extra rsync exclude, repeatable
+  --forbid TEXT      text that must not be in the app binary (a debug-only marker), repeatable
+  --bundle-id ID / --version V   skip asking the Mac for them
+  --show             print the tap text without asking
+  --timeout S        how long to wait for the tap (default 1800)
+"""
+import argparse, json, os, pathlib, shlex, subprocess, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "extensions/ios/lib"))
+from ios_asc.client import Client
+from ios_asc import signing, testflight
+
+ap = argparse.ArgumentParser(usage=__doc__)
+ap.add_argument("repo"); ap.add_argument("--project", required=True); ap.add_argument("--scheme", required=True)
+ap.add_argument("--build", type=int); ap.add_argument("--set", action="append", default=[])
+ap.add_argument("--remote-dir"); ap.add_argument("--exclude", action="append", default=[])
+ap.add_argument("--forbid", action="append", default=[]); ap.add_argument("--bundle-id"); ap.add_argument("--version")
+ap.add_argument("--show", action="store_true"); ap.add_argument("--timeout", default="1800")
+a = ap.parse_args()
+repo = str(pathlib.Path(a.repo).resolve())
+commit = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+settings = dict(s.split("=", 1) for s in a.set)
+remote = a.remote_dir or f"Developer/{pathlib.Path(repo).name}-release"
+c = Client()
+bundle_id, version = a.bundle_id, a.version
+if not (bundle_id and version):
+    host = json.loads(subprocess.run(["herald", "config", "get", "ios.build_host"], capture_output=True, text=True).stdout or "null")
+    excludes = testflight.EXCLUDES + a.exclude
+    subprocess.run(["rsync", "-az", "--delete", *[f"--exclude={e}" for e in excludes], repo + "/", f"{host}:{remote}/"], check=True)
+    out = signing.ssh(host, f"xcodebuild -project \"$HOME/{remote}/{a.project}\" -scheme {shlex.quote(a.scheme)} -configuration Release "
+                            "-destination generic/platform=iOS -showBuildSettings -json 2>/dev/null", timeout=300)
+    app = next(t["buildSettings"] for t in json.loads(out[out.index("["):]) if t["buildSettings"].get("WRAPPER_EXTENSION") == "app")
+    bundle_id, version = bundle_id or app["PRODUCT_BUNDLE_IDENTIFIER"], version or app["MARKETING_VERSION"]
+build = a.build or testflight.latest_build(c, c.app(bundle_id)["id"]) + 1
+payload = {"repo": repo, "commit": commit, "project": a.project, "scheme": a.scheme, "bundle_id": bundle_id,
+           "version": version, "build": build}
+if settings: payload["settings"] = settings
+if a.remote_dir: payload["remote_dir"] = a.remote_dir
+if a.exclude: payload["excludes"] = a.exclude
+if a.forbid: payload["forbid"] = a.forbid
+with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, prefix="ios-testflight-") as f:
+    json.dump(payload, f)
+cmd = ["herald", "act", "run", "ios.testflight", "--payload-file", f.name]
+cmd += ["--show"] if a.show else ["--timeout", a.timeout]
+sys.exit(subprocess.call(cmd))

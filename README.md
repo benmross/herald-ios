@@ -32,6 +32,15 @@ herald ext setup ios
   that each cost a full build cycle the first time.
 - `ios-new <Name> [bundle-id]`: a buildable iPhone-only SwiftUI project.
 - `ios-run <project-dir> [scheme]`: build, sign and publish an install link.
+- `ios-testflight <repo> --project ... --scheme ...`: one tap builds the checkout's
+  commit, signs it, checks it (version, signer, export compliance, debug markers)
+  and uploads it to TestFlight. The key ids are read inside Herald after the tap.
+- `ios-sign <project> <scheme> [appstore|development]`: App IDs, capabilities and
+  provisioning profiles kept current through the App Store Connect API, for apps
+  Xcode's own provisioning can't sign (App Groups, iCloud containers).
+- `ios-doctor`: checks the Mac, Xcode, keychain, certificates, profiles, disk and
+  devices before you need them.
+- `ios-device list|add <udid> <name>`: register a test iPhone.
 - `ios-asc status|draft|submit`: App Store Connect listing status and drafts.
   `submit` is a red action: it shows exactly what Apple would receive and waits
   for your tap.

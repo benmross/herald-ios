@@ -1,7 +1,7 @@
 {
   "name": "ios",
-  "description": "Build, test, sign and ship native iOS apps from a machine without Xcode, by driving a Mac over SSH: new projects, tap-to-install builds on your phone, and App Store listings with a tapped submission.",
-  "version": "0.1.0",
+  "description": "Build, test, sign and ship native iOS apps from a machine without Xcode, by driving a Mac over SSH: new projects, tap-to-install builds on your phone, one-tap TestFlight uploads, signing through the App Store Connect API, and App Store listings with a tapped submission.",
+  "version": "0.2.0",
   "enabled": true,
   "provides_capabilities": [],
   "setup": [

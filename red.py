@@ -1,7 +1,8 @@
-"""Sending an app to Apple's review queue, after a tap on exactly what Apple would receive."""
+"""The extension's red actions: review submission and withdrawal, offer codes, and TestFlight uploads,
+each after a tap on exactly what Apple would receive."""
 from ios_asc.client import AscError, Client
 from ios_asc.review import readiness, submit
-from ios_asc import offercode, withdraw
+from ios_asc import offercode, testflight, withdraw
 
 
 def _check(p):
@@ -35,6 +36,10 @@ KINDS = {
     "ios.offer-code": (
         lambda p: offercode.render(Client(), p),
         lambda p: offercode.perform(Client(), p),
+    ),
+    "ios.testflight": (
+        lambda p: testflight.render(Client(), p),
+        lambda p: testflight.perform(Client(), p),
     ),
     "ios.withdraw-review": (
         lambda p: withdraw.render(Client(), p),

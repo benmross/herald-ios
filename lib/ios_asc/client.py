@@ -24,6 +24,9 @@ HOME = pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald
 DRAFT_WRITES = ("appStoreVersionLocalizations", "appInfoLocalizations", "appStoreVersions",
                 "appScreenshotSets", "appScreenshots", "appStoreReviewDetails",
                 "ageRatingDeclarations")
+#: Signing setup in the user's own developer account: App IDs, their capabilities,
+#: provisioning profiles and test devices. Nothing public; lib/ios_asc/signing.py makes and replaces them.
+SIGNING_WRITES = ("bundleIds", "bundleIdCapabilities", "profiles", "devices")
 RED_WRITES = ("reviewSubmissions", "reviewSubmissionItems",
               "inAppPurchaseOfferCodes", "inAppPurchaseOfferCodeCustomCodes")
 
@@ -69,6 +72,9 @@ class Client:
             from herald import red
             if red.acting() is None:
                 raise AscError(f"{kind} is only written by an approved red action")
+        elif kind in SIGNING_WRITES:
+            if method == "DELETE" and kind != "profiles":
+                raise AscError("App IDs and capabilities are never deleted here")
         elif kind not in DRAFT_WRITES:
             raise AscError(f"writes to {kind} are not allowed here")
         elif method == "DELETE" and kind != "appScreenshots":

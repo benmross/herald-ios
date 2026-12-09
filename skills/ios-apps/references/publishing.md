@@ -53,51 +53,32 @@ get("certificates"); get("profiles"); get("bundleIds")
      title has to be unique. "Emulsion" was taken; the app is still Emulsion on
      the phone and "Emulsion: Grain Wallpaper" in the store.
    - **SKU is permanent.** Use the bundle ID so everything is keyed alike.
-5. **Archive and upload.** See the signing section below.
+5. **Archive and upload.** `scripts/ios-testflight` (one tap). See Signing below.
 6. **Metadata and screenshots.** See the fields section.
 7. **Submit.** Always the user's, every time, no exception.
 
 ## Signing
 
-Provisioning works headlessly. This was the surprise, and it means only one
-step actually needs a human:
+Fully headless since 9 December 2026; see SKILL.md, Signing. In short:
+`scripts/ios-sign` keeps App IDs, capabilities and per-target profiles current
+through the API and writes manual-signing settings; the build keychain on the Mac
+(`~/.config/build-keychain-pw`, unlocked in the same SSH session as the export,
+or codesign fails with errSecInternalComponent) holds the Apple Distribution and
+Development identities; `scripts/ios-testflight` archives, exports, checks and
+uploads after one tap. Xcode's GUI is not needed for any of it.
 
-```bash
-xcodebuild ... archive \
-  DEVELOPMENT_TEAM=<team id> -allowProvisioningUpdates \
-  -authenticationKeyPath $HOME/private_keys/AuthKey_XXXX.p8 \
-  -authenticationKeyID XXXX -authenticationKeyIssuerID <uuid>
-```
+History worth keeping: `-allowProvisioningUpdates` with the API key did work for apps
+without App Groups (Emulsion, Bubble Wrapped through 1.2), which is why it was the
+documented path; it fails as soon as a target needs an identifier only the portal
+can create.
 
-With the API key passed in, `xcodebuild` creates and installs profiles over SSH
-with no GUI. An earlier "No Account for Team" failure was purely the absence of
-that key, not a limitation of SSH.
-
-**`codesign` is the wall.** From an SSH session it returns
-`errSecInternalComponent`, and every keychain call returns "User interaction is
-not allowed", even when the user is logged in at the console, because SSH lives in a
-different security session. `security set-key-partition-list` is the usual fix
-and did not clear it. Do not spend more of their time on this: the fix costs
-password-bearing shell commands to save three GUI clicks.
-
-**Update, 7 November 2026:** a dedicated unlocked keychain fixes the wall for
-development signing (`~/setup-build-keychain.sh`, run once in a GUI Terminal;
-verified by `ios-run`). If the build keychain also holds the Apple Distribution
-identity, a headless App Store archive and `xcodebuild -exportArchive` with
-`destination = upload` should work; that has NOT been tested yet. A Mac whose build
-keychain holds only the Development identity cannot make App Store archives. Test
-with an archive and export before relying on it, and do not upload anything
-without the user's say-so. Which of this install's Macs holds which identity is in
-its ledger, not here.
-
-**Until that is verified, the archive happens in Xcode.** Scheme destination "Any iOS Device",
-Product > Archive, then Organizer > Distribute App > App Store Connect >
-Upload.
-
-Bump `CURRENT_PROJECT_VERSION` before any re-upload; build numbers cannot
-repeat. Builds take a few minutes to appear; poll with
-`get("builds", "?limit=5&sort=-uploadedDate")` in a background command rather
-than making the user refresh, and wait for `processingState=VALID`.
+Bump the build number before any re-upload; build numbers cannot repeat within a
+version (`ios-testflight` picks one above the highest by default). Builds take a few
+minutes to appear; wait for `processingState=VALID` with `testflight.processed`.
+**Export compliance:** the app's Info.plist needs `ITSAppUsesNonExemptEncryption`
+(`INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` for apps using only the OS's
+encryption), or TestFlight holds the build at Missing Compliance; `ios.testflight`
+refuses to upload without it.
 
 ## Screenshots
 

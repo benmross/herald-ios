@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""ios-device list | add <udid> <name>
+
+Registers an iPhone with the developer team so development builds (ios-run) install
+on it. The UDID shows in Finder (click the serial number under the phone's name) or in
+Xcode's Devices window. Profiles pick a new device up on the next build.
+"""
+import os, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "extensions/ios/lib"))
+from ios_asc.client import Client
+from ios_asc import signing
+if len(sys.argv) < 2 or sys.argv[1] not in ("list", "add") or (sys.argv[1] == "add" and len(sys.argv) < 4):
+    sys.exit(__doc__)
+c = Client()
+if sys.argv[1] == "list":
+    for d in signing._all(c, "/devices?limit=200"):
+        a = d["attributes"]
+        print(f"{a['name']}  {a.get('model') or a.get('deviceClass') or ''}  {a['status']}")
+else:
+    print(signing.register_device(c, sys.argv[2], " ".join(sys.argv[3:])))

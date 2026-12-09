@@ -27,8 +27,11 @@ the network and `ssh` times out. That is ordinary, not a fault. Retry two or
 three times with a sleep before concluding anything is wrong.
 
 - The App Store Connect API key's identifiers are in secrets.json under
-  `appstore` (`issuer_id`, `key_id`, `key_path`). xcodebuild needs a copy of the
-  `.p8` at `~/private_keys/AuthKey_<key_id>.p8` on the Mac. Never print it.
+  `appstore` (`issuer_id`, `key_id`, `key_path`). A session never needs to read
+  them: `lib/ios_asc/client.py` loads them for API calls, and `ios.testflight`
+  reads them inside Herald after the user's tap. Never print them, and never pass
+  them to xcodebuild or altool by hand; Herald's guard blocks that and it costs the
+  user a second tap.
 - `scripts/asc.py` in this skill is a working authenticated client. Import it
   and call `get("apps")`. It signs its own ES256 JWT.
 - If Node is not on PATH, `ios.node_bin` says where it is. Export it before
@@ -39,7 +42,8 @@ three times with a sleep before concluding anything is wrong.
 Run this first. Two of these have each cost a full build-and-upload cycle.
 
 ```bash
-ssh $MAC 'xcode-select -p; xcodebuild -version; ls -d /Applications/Xcode*.app'
+scripts/ios-doctor     # Mac, Xcode (beta?), keychain, certificates and their expiry,
+                       # profiles, API key, disk, simulators, install-page server
 ```
 
 - **A beta Xcode cannot ship.** App Store Connect rejects the build at the very
@@ -111,12 +115,48 @@ wants either, clone from GitHub on the Mac and `git pull` instead of rsyncing.
 - Screenshots and simulators cannot see a real device. Say plainly what has
   only been verified in a simulator.
 
+## Signing (rewritten 9 December 2026)
+
+**Never rely on `-allowProvisioningUpdates` with the API key.** It signs only while
+Xcode has nothing to create on the developer site. An App Group or iCloud
+container is such a thing: Bubble Wrapped's archive failed with "Authentication
+failed: bearer token", then fell back to the wildcard team profile, which carries
+neither App Groups nor Associated Domains. `scripts/ios-sign <project> <scheme>
+[appstore|development]` (lib/ios_asc/signing.py) does Xcode's job through the API:
+it finds the app and every extension (bundle ids prefixed by the app's), registers
+missing App IDs, turns on the capabilities their entitlements need, keeps one
+profile per App ID and kind (`Herald appstore <id>`, `Herald development <id>`),
+remakes it only when it stops covering the target (capability, group, certificate,
+expiry, new device), installs it on the Mac and prints an xcconfig and export
+options for manual signing. `ios-run` and `ios.testflight` use it.
+
+The one human step left: **an App Group or iCloud container must be created on
+developer.apple.com and ticked on each App ID that uses it** (no API can). `ios-sign`
+stops with the exact steps; after the user does them, run it again. New entitlements
+otherwise need nothing from the user.
+
 ## Publishing
 
-See `references/publishing.md`. Everything is automatable
-except two things. App Store Connect's API refuses to create the app record
-(`apps` allows GET and UPDATE, not CREATE), and `codesign` cannot reach the
-login keychain from an SSH session, so the archive itself happens in Xcode.
+See `references/publishing.md`. Everything is automatable except creating the
+app record (`apps` allows GET and UPDATE, not CREATE) and the App Group step above.
+
+**TestFlight is one tap (verified 9 December 2026):**
+
+```bash
+scripts/ios-testflight <repo> --project ios/App.xcodeproj --scheme App \
+  [--set SETTING=value] [--exclude path] [--forbid DEBUG_MARKER] [--show]
+```
+
+The repo must be committed; the tap names the app, version, build (default: one
+above App Store Connect's highest) and commit. After the tap the performer syncs to
+the Mac, signs, archives, exports, checks bundle id, version and build on the app
+and every extension, the Apple Distribution signer, export compliance and the
+forbidden markers, then uploads with altool and deletes the archive. Run it with
+`run_in_background` (the build takes several minutes after the tap). If the turn
+ends before the tap, the approval id is printed at once and `herald act resume <id>`
+finishes it from a later turn; never ask twice. Then wait for processing with
+`testflight.processed(Client(), bundle_id, version, build)` in a background command.
+Logs: `~/.herald/logs/ios-testflight/`.
 
 ## New app, start to finish (verified 7 November 2026)
 
@@ -141,10 +181,11 @@ below.
 ## Fast install to the phone (verified 7 November 2026)
 
 `scripts/ios-run <project-dir> [scheme]` rsyncs the project to the build Mac
-(`IOS_BUILD_HOST` overrides `ios.build_host`), unlocks the build keychain,
-archives, exports a development IPA with automatic signing through the App Store
-Connect key, pulls it to `ios.ota_dir` (default `~/ota`) and prints the install
-page at `ios.ota_url`. A small app builds and publishes in seconds. The scheme
+(`IOS_BUILD_HOST` overrides `ios.build_host`), signs it for development through
+`ios-sign` (so App Groups work too), unlocks the build keychain, archives, exports
+a development IPA, pulls it to `ios.ota_dir` (default `~/ota`) and prints the
+install page at `ios.ota_url`. The scheme defaults to the folder name; pass it when
+they differ (chess-ios builds scheme Chess). A small app builds and publishes in seconds. The scheme
 must equal the project name unless given. The user taps the link in Safari on
 the phone and taps Install. Serving over the tailnet works even on networks that
 isolate clients and block `devicectl`.
@@ -156,6 +197,7 @@ isolate clients and block `devicectl`.
   once from a GUI Terminal, because codesign cannot reach the login keychain over
   SSH (errSecInternalComponent). Keep only Apple identities in it.
 - With the phone on USB, `xcrun devicectl device install app --device <udid> <app>` installs in ~3s.
-- A new bundle id is provisioned automatically on first build. Development IPAs only install on
-  phones registered in the account.
+- A new bundle id is registered and provisioned on first build. Development IPAs only install on
+  phones registered in the account: `scripts/ios-device add <udid> "<name>"` registers one, and
+  the next build's profile includes it.
 - Never `pkill -f` a pattern that appears in your own command line: it kills the shell.

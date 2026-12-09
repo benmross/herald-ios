@@ -1,5 +1,5 @@
 #!/bin/bash
-# ios-run <project-dir> [scheme]: build on the build Mac, sign, publish an over-the-air install link.
+# ios-run <project-dir> [scheme]: build on the build Mac, sign (ios-sign, development), publish an over-the-air install link.
 # Prints the tap-to-install URL. Settings: ios.build_host, ios.fallback_host, ios.team_id,
 # ios.ota_url, ios.ota_dir (herald config set ...). IOS_BUILD_HOST overrides the host.
 set -euo pipefail
@@ -16,23 +16,21 @@ if [ -z "${IOS_BUILD_HOST:-}" ] && [ -n "$FALLBACK" ] && ! ssh -o ConnectTimeout
   echo "$HOST unreachable, using $FALLBACK" >&2; HOST=$FALLBACK
 fi
 SRC=$(cd "$1" && pwd); NAME=${2:-$(basename "$SRC")}
-SECRETS=${HERALD_HOME:-$HOME/.herald}/secrets.json
-ISS=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['appstore']['issuer_id'])" "$SECRETS")
-KID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['appstore']['key_id'])" "$SECRETS")
 S=$(date +%s)
 rsync -az --delete --exclude .git --exclude build "$SRC"/ "$HOST:Developer/$NAME/"
 PROJ=$(ssh "$HOST" "find ~/Developer/$NAME -maxdepth 2 -name '*.xcodeproj' | head -1")
-ssh "$HOST" bash -s "$PROJ" "$NAME" "$ISS" "$KID" "$TEAM" <<'REMOTE'
+# Development profiles through the App Store Connect API (works for App Groups too; Xcode's own
+# provisioning with the key does not). Prints the xcconfig and export options to use.
+SIGN=$(IOS_BUILD_HOST="$HOST" "$(dirname "$0")/ios-sign" "$PROJ" "$NAME" development Debug)
+XC=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["xcconfig"])' "$SIGN")
+EXP=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["export_plist"])' "$SIGN")
+ssh "$HOST" bash -s "$PROJ" "$NAME" "$XC" "$EXP" <<'REMOTE'
 set -e
-PROJ=$1; NAME=$2; ISS=$3; KID=$4; TEAM=$5
+PROJ=$1; NAME=$2; XC=$3; EXP=$4
 security unlock-keychain -p "$(cat $HOME/.config/build-keychain-pw)" $HOME/Library/Keychains/build.keychain-db
-A="-allowProvisioningUpdates -authenticationKeyPath $HOME/private_keys/AuthKey_$KID.p8 -authenticationKeyID $KID -authenticationKeyIssuerID $ISS"
 rm -rf /tmp/$NAME.xcarchive /tmp/$NAME-out
-cat > /tmp/ios-run-exp.plist <<P
-<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>method</key><string>debugging</string><key>teamID</key><string>$TEAM</string><key>signingStyle</key><string>automatic</string></dict></plist>
-P
-xcodebuild -project "$PROJ" -scheme "$NAME" -configuration Debug -destination generic/platform=iOS -archivePath /tmp/$NAME.xcarchive $A archive > /tmp/$NAME-build.log 2>&1 || { grep -E "error:" /tmp/$NAME-build.log | head -20; exit 1; }
-xcodebuild -exportArchive -archivePath /tmp/$NAME.xcarchive -exportPath /tmp/$NAME-out -exportOptionsPlist /tmp/ios-run-exp.plist $A > /tmp/$NAME-export.log 2>&1 || { tail -20 /tmp/$NAME-export.log; exit 1; }
+xcodebuild -project "$PROJ" -scheme "$NAME" -configuration Debug -destination generic/platform=iOS -archivePath /tmp/$NAME.xcarchive -xcconfig "$XC" archive > /tmp/$NAME-build.log 2>&1 || { grep -E "error:" /tmp/$NAME-build.log | head -20; exit 1; }
+xcodebuild -exportArchive -archivePath /tmp/$NAME.xcarchive -exportPath /tmp/$NAME-out -exportOptionsPlist "$EXP" > /tmp/$NAME-export.log 2>&1 || { tail -20 /tmp/$NAME-export.log; exit 1; }
 APP=$(ls -d /tmp/$NAME.xcarchive/Products/Applications/*.app)
 /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist" > /tmp/$NAME-out/bid
 /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist" > /tmp/$NAME-out/ver
