@@ -23,6 +23,8 @@ Payload:
   excludes     optional extra rsync excludes
   forbid       optional strings that must not appear in the app's binary (debug-only markers)
   host         optional build Mac (default ios.build_host)
+  prepared     optional {ipa, sha256}; upload exactly these already-built bytes,
+               rechecking the project, signature, profiles and all targets after the tap
 """
 from __future__ import annotations
 
@@ -38,7 +40,7 @@ from .client import AscError, Client
 from . import signing
 
 REQUIRED = {"repo", "commit", "project", "scheme", "bundle_id", "version", "build"}
-OPTIONAL = {"settings", "remote_dir", "excludes", "forbid", "host"}
+OPTIONAL = {"settings", "remote_dir", "excludes", "forbid", "host", "prepared"}
 EXCLUDES = [".git", ".build", "build", "DerivedData", "node_modules", ".claude", "dist", "xcuserdata"]
 LOGS = pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "logs" / "ios-testflight"
 
@@ -58,6 +60,18 @@ def _check(p: dict) -> None:
             raise ValueError(f"bad build setting {k!r}")
     if not p["project"].endswith(".xcodeproj") or ".." in p["project"] or ".." in p.get("remote_dir", ""):
         raise ValueError("project must be a .xcodeproj inside the repo")
+    if "prepared" in p:
+        ready = p["prepared"]
+        if not isinstance(ready, dict) or set(ready) != {"ipa", "sha256"}:
+            raise ValueError("prepared needs exactly ipa and sha256")
+        if not isinstance(ready["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", ready["sha256"]):
+            raise ValueError("prepared sha256 must be a full lowercase SHA256")
+        if not isinstance(ready["ipa"], str):
+            raise ValueError("prepared ipa must be a path")
+        path = pathlib.PurePosixPath(ready["ipa"])
+        expected = pathlib.PurePosixPath("/tmp/herald-testflight") / p["bundle_id"] / "out"
+        if path.parent != expected or ".." in path.parts or not re.fullmatch(r"[A-Za-z0-9_. -]+\.ipa", path.name):
+            raise ValueError("prepared IPA must be in this app's TestFlight export directory")
 
 
 def _git(repo: str, *args: str) -> str:
@@ -113,12 +127,16 @@ def render(c: Client, p: dict) -> str:
              "Built, signed and uploaded on the build Mac with the App Store Connect key, in one go."]
     if groups:
         lines.append("Testers who get it straight away: " + ", ".join(groups) + ".")
+    if p.get("prepared"):
+        lines[3] = "Upload the already-built IPA after rechecking its hash, Apple signature, profiles and every target."
+        lines.append("Exact IPA SHA256: " + p["prepared"]["sha256"])
     lines.append("Not submitted for review.")
     return "\n".join(lines)
 
 
 def perform(c: Client, p: dict) -> tuple[str, str]:
-    app, host, ipa, facts, log, step = build(c, p)
+    app, host, ipa, facts, log, step = prepared(c, p) if p.get("prepared") else build(c, p)
+    _ensure_upload_key(c, host)
     q = shlex.quote
     up = step("upload", ["ssh", "-o", "BatchMode=yes", host,
                          f"xcrun altool --upload-app --type ios -f {q(ipa)} --apiKey {c.key_id} --apiIssuer {c.issuer} 2>&1"])
@@ -131,6 +149,46 @@ def perform(c: Client, p: dict) -> tuple[str, str]:
     summary = (f"Uploaded {app['attributes']['name']} {p['version']} ({p['build']}) to App Store Connect "
                f"from {p['commit'][:7]}" + (f", with {exts} extension{'s' * (exts != 1)}" if exts else ""))
     return summary, f"delivery {delivery}"
+
+
+def _ensure_upload_key(c: Client, host: str) -> None:
+    # Keep credentials inside Herald's performer, never in the approval or caller.
+    keyfile = f"$HOME/private_keys/AuthKey_{c.key_id}.p8"
+    if signing.ssh(host, f"test -f {keyfile} && echo yes || echo no").strip() != "yes":
+        signing.ssh(host, f"mkdir -p $HOME/private_keys && umask 077 && cat > {keyfile}", stdin=c.key.encode())
+
+
+def prepared(c: Client, p: dict):
+    """Verify an exported IPA without rebuilding or calling the certificates API."""
+    _check(p)
+    _at_commit(p)
+    app, host = c.app(p["bundle_id"]), _host(p)
+    if _taken(c, app["id"], p["version"], p["build"]):
+        raise AscError("the prepared build is already in App Store Connect")
+    remote = p.get("remote_dir") or f"Developer/{pathlib.Path(p['repo']).name}-release"
+    home = signing.ssh(host, "echo $HOME").strip()
+    targets = signing.targets(host, f"{home}/{remote}/{p['project']}", p["scheme"], "Release")
+    teams = {t["team"] for t in targets if t["team"]}
+    if len(teams) != 1:
+        raise AscError("the project needs exactly one signing team")
+    spec = dict(p["prepared"], version=p["version"], build=p["build"], team=teams.pop(),
+                targets={t["bundle_id"]: t["entitlements"] for t in targets}, forbid=p.get("forbid", []))
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log = LOGS / f"{p['bundle_id']}-{p['version']}-{p['build']}-prepared-{int(time.time())}.log"
+
+    def step(name: str, cmd: list[str], **kw) -> str:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 600), **kw)
+        with log.open("a") as f:
+            f.write(f"\n== {name}\n" + r.stdout[-20000:] + r.stderr[-20000:])
+        if r.returncode:
+            raise AscError(f"{name} failed: {(r.stdout + r.stderr)[-1500:]} (log {log})")
+        return r.stdout
+
+    script = pathlib.Path(__file__).with_name("artifact.py").read_text()
+    facts = json.loads(step("verify prepared IPA", ["ssh", "-o", "BatchMode=yes", host,
+                                                    "python3 - " + shlex.quote(json.dumps(spec))], input=script))
+    verify_facts(p, facts, log)
+    return app, host, p["prepared"]["ipa"], facts, log, step
 
 
 def build(c: Client, p: dict):
@@ -170,9 +228,7 @@ def build(c: Client, p: dict):
         f.write("\n== signing\n" + "\n".join(sign["report"] or ["profiles already cover every target"]) + "\n")
 
     # The key file xcodebuild and altool look for; written from Herald's copy when missing.
-    keyfile = f"$HOME/private_keys/AuthKey_{c.key_id}.p8"
-    if signing.ssh(host, f"test -f {keyfile} && echo yes || echo no").strip() != "yes":
-        signing.ssh(host, f"mkdir -p $HOME/private_keys && umask 077 && cat > {keyfile}", stdin=c.key.encode())
+    _ensure_upload_key(c, host)
 
     work = f"/tmp/herald-testflight/{p['bundle_id']}"
     settings = " ".join(f"{k}={q(v)}" for k, v in (p.get("settings") or {}).items())
@@ -208,6 +264,11 @@ codesign -d --entitlements :- "$A" 2>/dev/null | grep -q '<key>get-task-allow</k
         if "=" in line:
             k, v = line.split("=", 1)
             facts.setdefault(k, []).append(v)
+    verify_facts(p, facts, log)
+    return app, host, facts["ipa"][0], facts, log, step
+
+
+def verify_facts(p: dict, facts: dict, log) -> None:
     one = lambda k: (facts.get(k) or [""])[0]
     problems = []
     if one("bundle") != p["bundle_id"]:
@@ -230,9 +291,6 @@ codesign -d --entitlements :- "$A" 2>/dev/null | grep -q '<key>get-task-allow</k
         problems.append(f"the binary contains {s!r}")
     if problems:
         raise AscError("not uploaded: " + "; ".join(problems) + f" (log {log})")
-
-    return app, host, one("ipa"), facts, log, step
-
 
 def processed(c: Client, bundle_id: str, version: str, build: int, wait: int = 1800) -> str:
     """Wait for App Store Connect to finish processing a build; returns its state."""
