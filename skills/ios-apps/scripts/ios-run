@@ -45,4 +45,8 @@ P
 { echo '<!doctype html><meta name=viewport content="width=device-width"><body style="font:32px sans-serif">'
   for p in "$OTA"/*.plist; do n=$(basename "$p" .plist); echo "<p><a href=\"itms-services://?action=download-manifest&amp;url=$BASE/$n.plist\">Install $n</a></p>"; done; } > "$OTA/index.html"
 echo "$NAME built in $(( $(date +%s) - S ))s"
+# Line 2: the one-tap install link (opens the iOS install prompt from a message
+# in the Herald app; also listed there under Settings > Developer builds).
+# Line 3: the install page, for surfaces that cannot open itms-services links.
+echo "itms-services://?action=download-manifest&url=$BASE/$NAME.plist"
 echo "$BASE/"

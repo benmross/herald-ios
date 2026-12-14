@@ -179,8 +179,9 @@ Logs: `~/.herald/logs/ios-testflight/`.
 2. Write the app. Info.plist keys go in the project's build settings (`INFOPLIST_KEY_*`)
    or an Info.plist file added to the target; entitlements only if a capability needs one.
 3. `scripts/ios-run <project-dir> <Name>` builds on `ios.build_host` (falling back to
-   `ios.fallback_host` if it is unreachable) and prints the install page. Send the user the link.
-4. The user taps Install in Safari. A re-run with the same bundle id updates in place.
+   `ios.fallback_host` if it is unreachable) and prints a one-tap install link and the
+   install page. Hand it over as described under "Giving the user the build" below.
+4. The user taps Install. A re-run with the same bundle id updates in place.
 5. Simulators work headlessly over SSH: `xcrun simctl boot` and `xcrun simctl io <device>
    screenshot`.
 
@@ -198,9 +199,20 @@ below.
 a development IPA, pulls it to `ios.ota_dir` (default `~/ota`) and prints the
 install page at `ios.ota_url`. The scheme defaults to the folder name; pass it when
 they differ (chess-ios builds scheme Chess). A small app builds and publishes in seconds. The scheme
-must equal the project name unless given. The user taps the link in Safari on
-the phone and taps Install. Serving over the tailnet works even on networks that
-isolate clients and block `devicectl`.
+must equal the project name unless given. Serving over the tailnet works even on
+networks that isolate clients and block `devicectl`.
+
+### Giving the user the build (13 December 2026)
+
+`ios-run` prints three lines: the build time, an `itms-services://` install link,
+and the install page URL. In the Herald app, send the install link as a Markdown
+link, for example `[Install Lightwell](itms-services://?action=download-manifest&url=...)`:
+one tap shows the iOS install prompt, with no Safari page. Every published build is
+also under Settings > Developer builds in the Herald app (`GET /v1/builds`), so say
+so instead of pasting the page link. Send the install page URL only on a surface that
+cannot open `itms-services` links (Telegram). iOS installs straight from the server
+and keeps no copy of the package on the phone; `ios.ota_dir` holds one IPA per app,
+overwritten by each build.
 
 - Serve `ios.ota_dir` over HTTPS at `ios.ota_url`: iOS refuses plain-HTTP
   manifests. A local static server plus `tailscale serve --https=<port>` keeps it
