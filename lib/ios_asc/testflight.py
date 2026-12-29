@@ -18,6 +18,7 @@ Payload:
   bundle_id    the app's bundle id (checked against the built app)
   version      its marketing version (checked against the built app)
   build        the build number, unused so far for that version
+  configuration optional build configuration to archive (default Release)
   settings     optional {BUILD_SETTING: value} passed to xcodebuild
   remote_dir   optional folder on the Mac, under ~ (default Developer/<repo name>-release)
   excludes     optional extra rsync excludes
@@ -40,7 +41,7 @@ from .client import AscError, Client
 from . import signing
 
 REQUIRED = {"repo", "commit", "project", "scheme", "bundle_id", "version", "build"}
-OPTIONAL = {"settings", "remote_dir", "excludes", "forbid", "host", "prepared"}
+OPTIONAL = {"configuration", "settings", "remote_dir", "excludes", "forbid", "host", "prepared"}
 EXCLUDES = [".git", ".build", "build", "DerivedData", "node_modules", ".claude", "dist", "xcuserdata"]
 LOGS = pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "logs" / "ios-testflight"
 
@@ -58,6 +59,8 @@ def _check(p: dict) -> None:
     for k, v in (p.get("settings") or {}).items():
         if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k) or not isinstance(v, str) or "\n" in v:
             raise ValueError(f"bad build setting {k!r}")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", p.get("configuration", "Release")):
+        raise ValueError("bad configuration")
     if not p["project"].endswith(".xcodeproj") or ".." in p["project"] or ".." in p.get("remote_dir", ""):
         raise ValueError("project must be a .xcodeproj inside the repo")
     if "prepared" in p:
@@ -125,6 +128,8 @@ def render(c: Client, p: dict) -> str:
     lines = [f"Upload {app['attributes']['name']} {p['version']} ({p['build']}) to TestFlight?", "",
              f"From {origin}, {branch} at {p['commit'][:7]}: {subject}",
              "Built, signed and uploaded on the build Mac with the App Store Connect key, in one go."]
+    if p.get("configuration", "Release") != "Release":
+        lines.append(f"Build configuration: {p['configuration']}.")
     if groups:
         lines.append("Testers who get it straight away: " + ", ".join(groups) + ".")
     if p.get("prepared"):
@@ -167,7 +172,7 @@ def prepared(c: Client, p: dict):
         raise AscError("the prepared build is already in App Store Connect")
     remote = p.get("remote_dir") or f"Developer/{pathlib.Path(p['repo']).name}-release"
     home = signing.ssh(host, "echo $HOME").strip()
-    targets = signing.targets(host, f"{home}/{remote}/{p['project']}", p["scheme"], "Release")
+    targets = signing.targets(host, f"{home}/{remote}/{p['project']}", p["scheme"], p.get("configuration", "Release"))
     teams = {t["team"] for t in targets if t["team"]}
     if len(teams) != 1:
         raise AscError("the project needs exactly one signing team")
@@ -223,7 +228,7 @@ def build(c: Client, p: dict):
                   p["repo"].rstrip("/") + "/", f"{host}:{remote}/"])
     project = f"$HOME/{remote}/{p['project']}"
     home = signing.ssh(host, "echo $HOME").strip()
-    sign = signing.ensure(c, host, project.replace("$HOME", home), p["scheme"], "appstore")
+    sign = signing.ensure(c, host, project.replace("$HOME", home), p["scheme"], "appstore", p.get("configuration", "Release"))
     with log.open("a") as f:
         f.write("\n== signing\n" + "\n".join(sign["report"] or ["profiles already cover every target"]) + "\n")
 
@@ -242,7 +247,7 @@ FREE=$(df -g "$HOME" | awk 'NR==2{{print $4}}')
 [ "${{FREE:-0}}" -ge 8 ] || {{ echo "error: only ${{FREE}} GB free on the build Mac; an App Store archive needs about 8 (clear ~/Library/Developer/Xcode/DerivedData or old simulators)"; exit 1; }}
 find /tmp/herald-testflight -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {{}} + 2>/dev/null || true
 W={work}; rm -rf $W && mkdir -p $W
-xcodebuild -project "{project}" -scheme {q(p['scheme'])} -configuration Release -destination generic/platform=iOS \\
+xcodebuild -project "{project}" -scheme {q(p['scheme'])} -configuration {p.get('configuration', 'Release')} -destination generic/platform=iOS \\
   -archivePath $W/app.xcarchive -xcconfig {sign['xcconfig']} CURRENT_PROJECT_VERSION={p['build']} {settings} archive > $W/archive.log 2>&1 \\
   || {{ grep -E "error:" $W/archive.log | sort -u | head -15; exit 1; }}
 xcodebuild -exportArchive -archivePath $W/app.xcarchive -exportPath $W/out -exportOptionsPlist {sign['export_plist']} > $W/export.log 2>&1 \\

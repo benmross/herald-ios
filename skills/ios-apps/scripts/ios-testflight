@@ -6,6 +6,7 @@ signs it (lib/ios_asc/signing.py), checks it and uploads it to TestFlight. The c
 must be committed; the tap names it.
 
   --build N          build number (default: one above the app's highest in App Store Connect)
+  --configuration C  the build configuration to archive (default Release)
   --set KEY=VALUE    an extra build setting, repeatable
   --remote-dir D     folder on the Mac under ~ (default Developer/<repo name>-release)
   --exclude PATTERN  an extra rsync exclude, repeatable
@@ -21,7 +22,7 @@ from ios_asc import signing, testflight
 
 ap = argparse.ArgumentParser(usage=__doc__)
 ap.add_argument("repo"); ap.add_argument("--project", required=True); ap.add_argument("--scheme", required=True)
-ap.add_argument("--build", type=int); ap.add_argument("--set", action="append", default=[])
+ap.add_argument("--configuration", default="Release"); ap.add_argument("--build", type=int); ap.add_argument("--set", action="append", default=[])
 ap.add_argument("--remote-dir"); ap.add_argument("--exclude", action="append", default=[])
 ap.add_argument("--forbid", action="append", default=[]); ap.add_argument("--bundle-id"); ap.add_argument("--version")
 ap.add_argument("--show", action="store_true"); ap.add_argument("--timeout", default="1800")
@@ -36,13 +37,14 @@ if not (bundle_id and version):
     host = json.loads(subprocess.run(["herald", "config", "get", "ios.build_host"], capture_output=True, text=True).stdout or "null")
     excludes = testflight.EXCLUDES + a.exclude
     subprocess.run(["rsync", "-az", "--delete", *[f"--exclude={e}" for e in excludes], repo + "/", f"{host}:{remote}/"], check=True)
-    out = signing.ssh(host, f"xcodebuild -project \"$HOME/{remote}/{a.project}\" -scheme {shlex.quote(a.scheme)} -configuration Release "
+    out = signing.ssh(host, f"xcodebuild -project \"$HOME/{remote}/{a.project}\" -scheme {shlex.quote(a.scheme)} -configuration {shlex.quote(a.configuration)} "
                             "-destination generic/platform=iOS -showBuildSettings -json 2>/dev/null", timeout=300)
     app = next(t["buildSettings"] for t in json.loads(out[out.index("["):]) if t["buildSettings"].get("WRAPPER_EXTENSION") == "app")
     bundle_id, version = bundle_id or app["PRODUCT_BUNDLE_IDENTIFIER"], version or app["MARKETING_VERSION"]
 build = a.build or testflight.latest_build(c, c.app(bundle_id)["id"]) + 1
 payload = {"repo": repo, "commit": commit, "project": a.project, "scheme": a.scheme, "bundle_id": bundle_id,
            "version": version, "build": build}
+if a.configuration != "Release": payload["configuration"] = a.configuration
 if settings: payload["settings"] = settings
 if a.remote_dir: payload["remote_dir"] = a.remote_dir
 if a.exclude: payload["excludes"] = a.exclude
