@@ -170,6 +170,9 @@ finishes it from a later turn; never ask twice. Then wait for processing with
 `testflight.processed(Client(), bundle_id, version, build)` in a background command.
 Logs: `~/.herald/logs/ios-testflight/`.
 
+To let people install it, `scripts/ios-beta internal`, then `external` (Beta App Review and the
+public link), each one tap; see `references/publishing.md`, TestFlight.
+
 ## New app, start to finish (verified 7 November 2026)
 
 1. `scripts/ios-new <Name> [bundle-id]` stamps a buildable iPhone-only SwiftUI project into

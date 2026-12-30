@@ -29,10 +29,14 @@ DRAFT_WRITES = ("appStoreVersionLocalizations", "appInfoLocalizations", "appStor
 SIGNING_WRITES = ("bundleIds", "bundleIdCapabilities", "profiles", "devices")
 RED_WRITES = ("reviewSubmissions", "reviewSubmissionItems",
               "inAppPurchaseOfferCodes", "inAppPurchaseOfferCodeCustomCodes")
+#: TestFlight testers, groups, public links and Beta App Review: `ios.beta` only (lib/ios_asc/beta.py).
+BETA_WRITES = ("betaGroups", "betaTesters", "betaAppLocalizations", "betaBuildLocalizations",
+               "betaAppReviewDetails", "betaAppReviewSubmissions", "builds")
 
 
 class AscError(RuntimeError):
-    pass
+    #: The HTTP status, when Apple answered with one.
+    status: int | None = None
 
 
 class Client:
@@ -56,7 +60,9 @@ class Client:
             with urllib.request.urlopen(req, timeout=60) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
-            raise AscError(f"{method} {path}: {e.code} {e.read().decode()[:3000]}") from None
+            err = AscError(f"{method} {path}: {e.code} {e.read().decode()[:3000]}")
+            err.status = e.code
+            raise err from None
         return json.loads(raw) if raw else {}
 
     def get(self, path: str) -> dict:
@@ -68,10 +74,12 @@ class Client:
 
     def write(self, method: str, path: str, body: dict | None = None) -> dict:
         kind = self.resource(path)
-        if kind in RED_WRITES:
+        if kind in RED_WRITES + BETA_WRITES:
             from herald import red
             if red.acting() is None:
                 raise AscError(f"{kind} is only written by an approved red action")
+            if method == "DELETE" and kind in BETA_WRITES:
+                raise AscError("testers, groups and builds are never deleted here")
         elif kind in SIGNING_WRITES:
             if method == "DELETE" and kind != "profiles":
                 raise AscError("App IDs and capabilities are never deleted here")

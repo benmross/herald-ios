@@ -35,6 +35,10 @@ herald ext setup ios
 - `ios-testflight <repo> --project ... --scheme ...`: one tap builds the checkout's
   commit, signs it, checks it (version, signer, export compliance, debug markers)
   and uploads it to TestFlight. The key ids are read inside Herald after the tap.
+- `ios-beta status|internal|external`: what lies between an uploaded build and people
+  installing it. `internal` makes a group that gets every build, with the account holder in
+  it. `external` sets the beta description, review contact and group, submits the build to
+  Beta App Review and turns on the public link, after one tap that shows every field.
 - `herald act run ios.notarize --payload-file FILE` has a signed Mac app notarized by its own release
   script, after a tap naming the app's code hash and the script's (`lib/ios_asc/notarize.py`).
 - `ios-sign <project> <scheme> [appstore|development]`: App IDs, capabilities and

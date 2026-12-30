@@ -1,8 +1,8 @@
-"""The extension's red actions: review submission and withdrawal, offer codes, TestFlight uploads and notarization,
-each after a tap on exactly what Apple would receive."""
+"""The extension's red actions: review submission and withdrawal, offer codes, TestFlight uploads, TestFlight testing
+and notarization, each after a tap on exactly what Apple would receive."""
 from ios_asc.client import AscError, Client
 from ios_asc.review import readiness, submit
-from ios_asc import notarize, offercode, testflight, withdraw
+from ios_asc import beta, notarize, offercode, testflight, withdraw
 
 
 def _check(p):
@@ -40,6 +40,10 @@ KINDS = {
     "ios.testflight": (
         lambda p: testflight.render(Client(), p),
         lambda p: testflight.perform(Client(), p),
+    ),
+    "ios.beta": (
+        lambda p: beta.render(Client(), p),
+        lambda p: beta.perform(Client(), p),
     ),
     "ios.notarize": (
         lambda p: notarize.render(Client(), p),

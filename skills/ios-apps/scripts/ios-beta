@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""ios-beta status <bundle-id> [--version V] [--build N]
+ios-beta internal <bundle-id> [--group NAME] [--tester EMAIL ...] [--show]
+ios-beta external <payload.json> [--show]
+
+status    processing, review state, groups and the public link (read only)
+internal  a group that gets every build, with the account holder in it, or the App Store
+          Connect users named with --tester. Asks for one tap.
+external  everything people need to install from a public link: texts, review contact, group,
+          build, Beta App Review and the link. Asks for one tap showing every field. Run it
+          again after approval if the link is not on. The JSON is in lib/ios_asc/beta.py
+          (op and build_id are filled in when missing).
+
+  --show       print the tap text without asking
+  --timeout S  how long to wait for the tap (default 1800)
+"""
+import argparse, json, os, pathlib, subprocess, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "extensions/ios/lib"))
+from ios_asc.client import AscError, Client
+from ios_asc import beta
+
+ap = argparse.ArgumentParser(usage=__doc__)
+sub = ap.add_subparsers(dest="cmd", required=True)
+st = sub.add_parser("status"); st.add_argument("bundle_id"); st.add_argument("--version"); st.add_argument("--build", type=int)
+i = sub.add_parser("internal"); i.add_argument("bundle_id"); i.add_argument("--group"); i.add_argument("--tester", action="append")
+e = sub.add_parser("external"); e.add_argument("payload")
+for s in (i, e):
+    s.add_argument("--show", action="store_true"); s.add_argument("--timeout", default="1800")
+a = ap.parse_args()
+try:
+    c = Client()
+    if a.cmd == "status":
+        print("\n".join(beta.status(c, a.bundle_id, a.version, a.build)))
+        sys.exit(0)
+    if a.cmd == "internal":
+        payload = {"op": "internal", "bundle_id": a.bundle_id,
+                   "group": a.group or beta.internal_group_name(c, c.app(a.bundle_id)["id"]),
+                   "testers": a.tester or [beta.account_holder(c)]}
+    else:
+        payload = {"op": "external", **json.loads(pathlib.Path(a.payload).read_text())}
+        if payload["op"] != "external":
+            sys.exit("that payload is not for external testing")
+        if "build_id" not in payload:
+            found = beta.find_build(c, c.app(payload["bundle_id"])["id"], payload["version"], payload["build"])
+            if not found:
+                sys.exit("App Store Connect does not list that build yet")
+            payload["build_id"] = found["id"]
+    if not beta.pending(c, payload):
+        print("nothing left to do")
+        print("\n".join(beta.status(c, payload["bundle_id"], payload.get("version"), payload.get("build"))))
+        sys.exit(0)
+except (AscError, ValueError, KeyError, OSError) as exc:
+    sys.exit(f"ios-beta: {exc}")
+# The payload holds a contact's phone and email, so it does not stay in /tmp.
+with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="ios-beta-") as f:
+    json.dump(payload, f); f.flush()
+    sys.exit(subprocess.call(["herald", "act", "run", "ios.beta", "--payload-file", f.name]
+                             + (["--show"] if a.show else ["--timeout", a.timeout])))

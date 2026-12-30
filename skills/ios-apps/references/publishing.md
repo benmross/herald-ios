@@ -142,10 +142,27 @@ Runs in parallel with App Store review and does not delay it.
 
 - **Internal**: instant, no review, but testers must be users on the user's App Store
   Connect account. That means giving friends access to their developer account.
-  Rarely worth it.
+  Rarely worth it for anyone but the user, though Apple wants an internal group before
+  an external one.
 - **External**: up to 10,000, join by tapping a public link with no account,
   but needs a Beta App Review. Separate from App Store review and usually much
   faster, though not instant, so it does not help if the app is minutes from
   approval anyway.
+
+`scripts/ios-beta` does both, each after one tap (`ios.beta`, `lib/ios_asc/beta.py`):
+
+1. `ios-beta status <bundle-id>`: processing, review state, groups and the public link. Read only.
+2. `ios-beta internal <bundle-id>`: a group that gets every build, with only the account holder
+   in it (`--tester EMAIL` names other App Store Connect users instead).
+3. `ios-beta external <payload.json>`: the beta description, feedback email, privacy URL, review
+   contact and notes, encryption answer, group, build, submission and public link. The tap
+   shows every field. The JSON is described in `beta.py`; keep it out of the repository, since it
+   holds a phone number (`*.local.json` is ignored here).
+
+Both can be run again: what is already there is left alone. If Apple refuses the public link
+before approval, run `external` again with the same file once `status` says approved. `--show`
+prints the tap text without asking. **The writes are unit tested against Apple's published
+API specification but have not yet run against Apple**, so watch the first real use.
+`BETA_CONTRACT_MISSING` from Apple is about the account's agreements, not the payload.
 
 Never distribute a build made with beta Xcode, even to testers.
