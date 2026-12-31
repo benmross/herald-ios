@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""ios-review-watch <bundle-id> <version> [--once] [--queue] [--every MINUTES]
+
+Prints each state Apple gives an App Store version, and ends when it is no longer waiting for
+review, in review or on its way to the store. Read only.
+
+  --once           print the state now and end
+  --queue          do it as a job on the machine Herald runs on, which wakes this conversation
+                   when it ends (after 4 days at most)
+  --every MINUTES  how often to look (default 5)
+"""
+import argparse, os, pathlib, re, sys, time
+sys.path.insert(0, str(pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "extensions/ios/lib"))
+from ios_asc.client import AscError, Client
+from ios_asc import watch
+
+ap = argparse.ArgumentParser(usage=__doc__)
+ap.add_argument("bundle_id"); ap.add_argument("version")
+ap.add_argument("--once", action="store_true"); ap.add_argument("--queue", action="store_true")
+ap.add_argument("--every", type=float, default=5)
+a = ap.parse_args()
+if not re.fullmatch(r"[A-Za-z0-9.\-]+", a.bundle_id) or not re.fullmatch(r"\d+(\.\d+){0,2}", a.version):
+    sys.exit("ios-review-watch: bad bundle id or version")
+try:
+    if a.queue:
+        sys.exit(watch.queue(f"review watch {a.bundle_id} {a.version}", [str(pathlib.Path(__file__).resolve()), a.bundle_id,
+                             a.version, "--every", f"{a.every:g}"], "96h",
+                             "The last line of the log is Apple's new state; exit code 1 means the watch itself gave up."))
+    look = lambda: watch.review_state(Client(), a.bundle_id, a.version)
+    say = lambda s: print(time.strftime("%-I:%M %p"), s, flush=True)
+    if a.once:
+        say(look())
+    else:
+        watch.follow(look, lambda s: s in watch.IN_REVIEW, every=a.every * 60, say=say)
+except AscError as exc:
+    sys.exit(f"ios-review-watch: {exc}")

@@ -50,7 +50,7 @@ class Prepared(unittest.TestCase):
         step = Mock(return_value="UPLOAD SUCCEEDED\nDelivery UUID: a-b-c")
         ready = ({"attributes": {"name": "Example"}}, "mac", self.payload["prepared"]["ipa"], self.facts, "log", step)
         with patch.object(testflight, "prepared", return_value=ready) as verify, \
-                patch.object(testflight, "build") as build, \
+                patch("herald.red.acting", return_value=7), patch.object(testflight, "build") as build, \
                 patch.object(testflight, "_ensure_upload_key"), patch.object(testflight.signing, "ssh"):
             summary, delivery = testflight.perform(client, copy.deepcopy(self.payload))
         verify.assert_called_once_with(client, self.payload)

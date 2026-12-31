@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""ios-attach <bundle-id> <version> <build> [--queue] [--wait HOURS]
+
+Waits until Apple has processed an uploaded build, puts it on the App Store version of the
+same number, and prints what still blocks a submission. It never submits.
+
+  --queue       do it as a job on the machine Herald runs on, which wakes this conversation
+                when it ends (ios.herald_machine, else the local one in devices.machines)
+  --wait HOURS  how long Apple may take (default 3)
+"""
+import argparse, os, pathlib, re, sys
+sys.path.insert(0, str(pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "extensions/ios/lib"))
+from ios_asc.client import AscError, Client
+from ios_asc import draft, review, testflight, watch
+
+ap = argparse.ArgumentParser(usage=__doc__)
+ap.add_argument("bundle_id"); ap.add_argument("version"); ap.add_argument("build", type=int)
+ap.add_argument("--queue", action="store_true"); ap.add_argument("--wait", type=float, default=3)
+a = ap.parse_args()
+if not re.fullmatch(r"[A-Za-z0-9.\-]+", a.bundle_id) or not re.fullmatch(r"\d+(\.\d+){0,2}", a.version):
+    sys.exit("ios-attach: bad bundle id or version")
+label = f"{a.bundle_id} {a.version} ({a.build})"
+try:
+    if a.queue:
+        sys.exit(watch.queue(f"attach {label}", [str(pathlib.Path(__file__).resolve()), a.bundle_id, a.version, str(a.build),
+                                                 "--wait", f"{a.wait:g}"], f"{int(a.wait * 60) + 30}m",
+                             f"Exit code 0: {label} is processed and attached, and the log says what still blocks a submission. "
+                             "Otherwise the log says why not. Submitting always needs the user's tap."))
+    c = Client()
+    state = testflight.processed(c, a.bundle_id, a.version, a.build, wait=int(a.wait * 3600))
+    print(f"{label}: {state.replace('_', ' ').lower()}", flush=True)
+    if state != "VALID":
+        sys.exit(1)
+    print(draft.attach(c, a.bundle_id, a.version, a.build))
+    app = c.app(a.bundle_id)
+    v = c.get(f"/v1/apps/{app['id']}/appStoreVersions?filter[platform]=IOS&filter[versionString]={a.version}&limit=1")["data"][0]
+    lines, problems = review.readiness(c, app["id"], v["id"])
+    print("\n".join(lines)); print("blocking: " + ("; ".join(problems) or "nothing"))
+except AscError as exc:
+    sys.exit(f"ios-attach: {exc}")

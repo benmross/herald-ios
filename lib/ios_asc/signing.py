@@ -2,7 +2,7 @@
 
 `xcodebuild -allowProvisioningUpdates` with an App Store Connect key signs an app
 only while nothing it needs has to be made on the developer site. An App Group is
-one such thing: on 9 Dec 2026 a Bubble Wrapped archive failed with "Authentication
+one such thing: on 9 Dec 2026 an archive failed with "Authentication
 failed: bearer token" while Xcode tried, and once the group existed it fell back to
 the wildcard team profile, which can carry neither App Groups nor Associated
 Domains. The key itself is fine: the App Store Connect API creates App IDs, turns on
@@ -272,7 +272,7 @@ def ensure(c, host: str, project: str, scheme: str, kind: str = "appstore",
            configuration: str = "Release", workdir: str = "/tmp/herald-signing") -> dict:
     """Make the scheme's targets signable for `kind` and return how to sign with that.
 
-    Returns {"xcconfig", "export_plist", "profiles": {bundle id: name}, "report": [...]}:
+    Returns {"xcconfig", "export_plist", "targets", "profiles": {bundle id: name}, "report": [...]}:
     paths on the Mac for `xcodebuild archive -xcconfig ...` and `-exportArchive
     -exportOptionsPlist ...`.
     """
@@ -323,7 +323,7 @@ def ensure(c, host: str, project: str, scheme: str, kind: str = "appstore",
     xc, ex = f"{workdir}/{kind}.xcconfig", f"{workdir}/{kind}-export.plist"
     ssh(host, f"mkdir -p {workdir} && cat > {xc}", stdin=("\n".join(lines) + "\n").encode())
     ssh(host, f"cat > {ex}", stdin=plist.encode())
-    return {"xcconfig": xc, "export_plist": ex, "team": team,
+    return {"xcconfig": xc, "export_plist": ex, "team": team, "targets": ts,
             "profiles": {bid: name for bid, (_, name) in names.items()}, "report": report}
 
 

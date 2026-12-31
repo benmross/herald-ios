@@ -1,7 +1,7 @@
 """What Apple's review queue would receive, and the submission itself."""
 from __future__ import annotations
 
-from .client import AscError, Client
+from .client import EDITABLE, AscError, Client
 
 
 def readiness(c: Client, app_id: str, version_id: str) -> tuple[list[str], list[str]]:
@@ -10,8 +10,7 @@ def readiness(c: Client, app_id: str, version_id: str) -> tuple[list[str], list[
     v = c.get(f"/v1/appStoreVersions/{version_id}")["data"]["attributes"]
     lines = [f"App: {app['name']} ({app['bundleId']})", f"Version: {v['versionString']}  state: {v['appStoreState']}"]
     problems = []
-    if v["appStoreState"] not in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED",
-                                  "METADATA_REJECTED", "INVALID_BINARY"):
+    if v["appStoreState"] not in EDITABLE:
         problems.append(f"this version is {v['appStoreState']}, not editable")
     b = c.get(f"/v1/appStoreVersions/{version_id}/build").get("data")
     if not b:

@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """ios-testflight <repo> --project <path/App.xcodeproj> --scheme <Scheme> [options]
+ios-testflight --prepared <payload.json> [--attach] [--check-url URL]
 
-Asks the user for one tap, then builds the checkout's current commit on the build Mac,
-signs it (lib/ios_asc/signing.py), checks it and uploads it to TestFlight. The commit
-must be committed; the tap names it.
+Builds, signs and checks the checkout's current commit on the build Mac, and keeps the result
+(~/.herald/run/ios-testflight). Then it uploads at once if the app's no-tap entry allows it
+(ios.testflight_no_tap, lib/ios_asc/notap.py), and otherwise asks for one tap, says why, and
+ends. The next command to run is printed; no session has to stay for the tap.
 
+  --prepared FILE    go on with a build made earlier, without building again
+  --attach           after the upload, queue ios-attach: wait for Apple, then put the build on the
+                     App Store version of the same number. Never submits
+  --check-url URL    the built app's Info.plist must hold this address and it must answer, repeatable
   --build N          build number (default: one above the app's highest in App Store Connect)
   --configuration C  the build configuration to archive (default Release)
   --set KEY=VALUE    an extra build setting, repeatable
@@ -12,45 +18,97 @@ must be committed; the tap names it.
   --exclude PATTERN  an extra rsync exclude, repeatable
   --forbid TEXT      text that must not be in the app binary (a debug-only marker), repeatable
   --bundle-id ID / --version V   skip asking the Mac for them
-  --show             print the tap text without asking
-  --timeout S        how long to wait for the tap (default 1800)
+  --show             print the tap text for this commit; build nothing, ask nothing
+  --timeout S        how long the tap may take (default 43200, 12 hours)
 """
 import argparse, json, os, pathlib, shlex, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(os.environ.get("HERALD_HOME", pathlib.Path.home() / ".herald")) / "extensions/ios/lib"))
-from ios_asc.client import Client
-from ios_asc import signing, testflight
+from ios_asc.client import AscError, Client, setting
+from ios_asc import notap, signing, testflight
 
 ap = argparse.ArgumentParser(usage=__doc__)
-ap.add_argument("repo"); ap.add_argument("--project", required=True); ap.add_argument("--scheme", required=True)
+ap.add_argument("repo", nargs="?"); ap.add_argument("--project"); ap.add_argument("--scheme")
+ap.add_argument("--prepared"); ap.add_argument("--attach", action="store_true"); ap.add_argument("--check-url", action="append", default=[])
 ap.add_argument("--configuration", default="Release"); ap.add_argument("--build", type=int); ap.add_argument("--set", action="append", default=[])
 ap.add_argument("--remote-dir"); ap.add_argument("--exclude", action="append", default=[])
 ap.add_argument("--forbid", action="append", default=[]); ap.add_argument("--bundle-id"); ap.add_argument("--version")
-ap.add_argument("--show", action="store_true"); ap.add_argument("--timeout", default="1800")
+ap.add_argument("--show", action="store_true"); ap.add_argument("--timeout", default="43200")
 a = ap.parse_args()
-repo = str(pathlib.Path(a.repo).resolve())
-commit = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-settings = dict(s.split("=", 1) for s in a.set)
-remote = a.remote_dir or f"Developer/{pathlib.Path(repo).name}-release"
-c = Client()
-bundle_id, version = a.bundle_id, a.version
-if not (bundle_id and version):
-    host = json.loads(subprocess.run(["herald", "config", "get", "ios.build_host"], capture_output=True, text=True).stdout or "null")
-    excludes = testflight.EXCLUDES + a.exclude
-    subprocess.run(["rsync", "-az", "--delete", *[f"--exclude={e}" for e in excludes], repo + "/", f"{host}:{remote}/"], check=True)
-    out = signing.ssh(host, f"xcodebuild -project \"$HOME/{remote}/{a.project}\" -scheme {shlex.quote(a.scheme)} -configuration {shlex.quote(a.configuration)} "
-                            "-destination generic/platform=iOS -showBuildSettings -json 2>/dev/null", timeout=300)
-    app = next(t["buildSettings"] for t in json.loads(out[out.index("["):]) if t["buildSettings"].get("WRAPPER_EXTENSION") == "app")
-    bundle_id, version = bundle_id or app["PRODUCT_BUNDLE_IDENTIFIER"], version or app["MARKETING_VERSION"]
-build = a.build or testflight.latest_build(c, c.app(bundle_id)["id"]) + 1
-payload = {"repo": repo, "commit": commit, "project": a.project, "scheme": a.scheme, "bundle_id": bundle_id,
-           "version": version, "build": build}
-if a.configuration != "Release": payload["configuration"] = a.configuration
-if settings: payload["settings"] = settings
-if a.remote_dir: payload["remote_dir"] = a.remote_dir
-if a.exclude: payload["excludes"] = a.exclude
-if a.forbid: payload["forbid"] = a.forbid
-with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, prefix="ios-testflight-") as f:
-    json.dump(payload, f)
-cmd = ["herald", "act", "run", "ios.testflight", "--payload-file", f.name]
-cmd += ["--show"] if a.show else ["--timeout", a.timeout]
-sys.exit(subprocess.call(cmd))
+if bool(a.prepared) == bool(a.repo) or (a.repo and not (a.project and a.scheme)):
+    ap.error("give a repo with --project and --scheme, or --prepared")
+here = pathlib.Path(__file__).resolve()
+
+
+def payload_for_checkout(c):
+    repo = str(pathlib.Path(a.repo).resolve())
+    commit = testflight.source.git(repo, "rev-parse", "HEAD")
+    remote = a.remote_dir or f"Developer/{pathlib.Path(repo).name}-release"
+    bundle_id, version = a.bundle_id, a.version
+    if not (bundle_id and version):
+        host = setting("ios.build_host")
+        subprocess.run(testflight.sync(repo, host, remote, a.exclude), check=True)
+        out = signing.ssh(host, f"xcodebuild -project \"$HOME/{remote}/{a.project}\" -scheme {shlex.quote(a.scheme)} -configuration {shlex.quote(a.configuration)} "
+                                "-destination generic/platform=iOS -showBuildSettings -json 2>/dev/null", timeout=300)
+        app = next(t["buildSettings"] for t in json.loads(out[out.index("["):]) if t["buildSettings"].get("WRAPPER_EXTENSION") == "app")
+        bundle_id, version = bundle_id or app["PRODUCT_BUNDLE_IDENTIFIER"], version or app["MARKETING_VERSION"]
+    build = a.build or testflight.latest_build(c, c.app(bundle_id)["id"]) + 1
+    p = {"repo": repo, "commit": commit, "project": a.project, "scheme": a.scheme, "bundle_id": bundle_id,
+         "version": version, "build": build}
+    entry = notap.allowed().get(bundle_id)
+    always = entry.get("forbid", []) if isinstance(entry, dict) else []
+    forbid = list(dict.fromkeys(a.forbid + (always if isinstance(always, list) else [])))
+    if a.configuration != "Release": p["configuration"] = a.configuration
+    if a.set: p["settings"] = dict(s.split("=", 1) for s in a.set)
+    if a.remote_dir: p["remote_dir"] = a.remote_dir
+    if a.exclude: p["excludes"] = a.exclude
+    if forbid: p["forbid"] = forbid
+    return p
+
+
+def run():
+    c = Client()
+    if a.prepared:
+        file = pathlib.Path(a.prepared).resolve()
+        p = json.loads(file.read_text())
+    else:
+        p = payload_for_checkout(c)
+        if a.show:
+            with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="ios-testflight-") as f:
+                json.dump(p, f); f.flush()
+                return subprocess.call(["herald", "act", "run", "ios.testflight", "--payload-file", f.name, "--show"])
+        p, file = testflight.prepare(c, p)
+        print(f"built and signed {p['bundle_id']} {p['version']} ({p['build']}) from {p['commit'][:7]}\n"
+              f"kept in {file}", flush=True)
+    if a.show:
+        return subprocess.call(["herald", "act", "run", "ios.testflight", "--payload-file", str(file), "--show"])
+    again = shlex.join([str(here), "--prepared", str(file)] + ["--attach"] * a.attach + [x for u in a.check_url for x in ("--check-url", u)])
+    problems = testflight.check_urls(p, a.check_url) if a.check_url else []
+    if problems:
+        print("not uploaded: " + "; ".join(problems) + f"\nif only the address was at fault, go on with: {again}", file=sys.stderr)
+        return 1
+    attach = [str(here.with_name("ios-attach")), p["bundle_id"], p["version"], str(p["build"]), "--queue"]
+    try:
+        print("\n".join(testflight.perform(c, p)), flush=True)
+    except notap.NeedsTap as exc:
+        print("this upload needs a tap: " + "; ".join(exc.reasons), flush=True)
+    except (AscError, OSError, subprocess.SubprocessError) as exc:
+        print(f"ios-testflight: {exc}\nthe build is kept; try again with: {again}", file=sys.stderr)
+        return 1
+    else:
+        return subprocess.call(attach) if a.attach else 0
+    r = subprocess.run(["herald", "act", "run", "ios.testflight", "--payload-file", str(file), "--no-wait",
+                        "--timeout", a.timeout], stdout=subprocess.PIPE, text=True)
+    print(r.stdout, end="")
+    if r.returncode:
+        print(f"the build is kept; ask again with: {again}", file=sys.stderr)
+        return r.returncode
+    print(f"Asked. Don't ask again and don't rebuild. After the tap, run:\n  {json.loads(r.stdout)['resume_command']}")
+    if a.attach:
+        print("and when that has uploaded it:\n  " + shlex.join(attach))
+    return 0
+
+
+try:
+    sys.exit(run())
+except (AscError, ValueError, OSError, subprocess.SubprocessError) as exc:
+    sys.exit(f"ios-testflight: {exc}")

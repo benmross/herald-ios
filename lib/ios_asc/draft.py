@@ -11,6 +11,9 @@
   "review": {"contactFirstName": "...", "contactLastName": "...", "contactEmail": "...",
              "contactPhone": "...", "demoAccountRequired": false, "notes": "..."}
 }
+
+Every block but bundle_id is optional, and only what is given is written: a file with just
+"review": {"notes": "..."} leaves the texts, screenshots, build and release type alone.
 """
 from __future__ import annotations
 
@@ -19,19 +22,33 @@ import pathlib
 
 import urllib.request
 
-from .client import AscError, Client, md5
+from .client import EDITABLE, AscError, Client, md5
 
-LIMITS = {"description": 4000, "keywords": 100, "promotionalText": 170, "whatsNew": 4000,
-          "name": 30, "subtitle": 30}
+#: Apple's limits (App Store Connect Help, "Platform version information" and "App information",
+#: read 30 Dec 2026). Keywords and review notes are counted in bytes, the rest in characters.
+#: Apple states none for copyright, addresses, contacts or the demo account.
+LIMITS = {"description": 4000, "promotionalText": 170, "whatsNew": 4000, "name": 30, "subtitle": 30}
+BYTE_LIMITS = {"keywords": 100, "notes": 4000}
+URLS = ("supportUrl", "marketingUrl", "privacyPolicyUrl", "privacyChoicesUrl")
 
 
 def check(spec: dict) -> list[str]:
     problems = []
-    for block in ("localization", "info"):
-        for k, v in spec.get(block, {}).items():
+    for block in ("version", "localization", "info", "review"):
+        for k, v in (spec.get(block) or {}).items():
+            if not isinstance(v, str):
+                continue
             if k in LIMITS and len(v) > LIMITS[k]:
                 problems.append(f"{k} is {len(v)} characters, limit {LIMITS[k]}")
-            if "—" in str(v):
+            if k in BYTE_LIMITS and len(v.encode()) > BYTE_LIMITS[k]:
+                problems.append(f"{k} is {len(v.encode())} bytes, limit {BYTE_LIMITS[k]}")
+            if k == "name" and len(v) < 2:
+                problems.append("name needs at least 2 characters")
+            if k in URLS and v and not v.startswith(("https://", "http://")):
+                problems.append(f"{k} must be a whole address, with https://")
+            if k == "contactPhone" and v and not v.startswith("+"):
+                problems.append("contactPhone needs its country code, like +1 555 010 0100")
+            if block in ("localization", "info") and "—" in v:
                 problems.append(f"{k} contains an em dash")
     return problems
 
@@ -119,3 +136,26 @@ def apply(spec: dict, client: Client | None = None) -> list[str]:
                     "type": "appStoreVersions", "id": version["id"]}}}}})
         done.append("review details")
     return done
+
+
+def attach(c: Client, bundle_id: str, version: str, build: int) -> str:
+    """Put one processed build on the App Store version of the same number. Nothing else is
+    touched and nothing is submitted. Safe to run again."""
+    app = c.app(bundle_id)
+    found = c.get(f"/v1/apps/{app['id']}/appStoreVersions?filter[platform]=IOS"
+                  f"&filter[versionString]={version}&limit=1")["data"]
+    if not found:
+        raise AscError(f"App Store Connect has no version {version}; add it there first")
+    if found[0]["attributes"]["appStoreState"] not in EDITABLE:
+        raise AscError(f"version {version} is {found[0]['attributes']['appStoreState']}, so its build can't be changed now")
+    b = c.get(f"/v1/builds?filter[app]={app['id']}&filter[version]={build}&filter[preReleaseVersion.version]={version}"
+              "&filter[preReleaseVersion.platform]=IOS&limit=1")["data"]
+    if not b or b[0]["attributes"]["processingState"] != "VALID" or b[0]["attributes"].get("expired"):
+        raise AscError(f"build {version} ({build}) is missing, expired or not finished processing")
+    path = f"/v1/appStoreVersions/{found[0]['id']}"
+    if ((c.get(path + "/build").get("data")) or {}).get("id") == b[0]["id"]:
+        return f"{version} ({build}) was already attached"
+    c.write("PATCH", path + "/relationships/build", {"data": {"type": "builds", "id": b[0]["id"]}})
+    if ((c.get(path + "/build").get("data")) or {}).get("id") != b[0]["id"]:
+        raise AscError(f"Apple took the change but does not show {version} ({build}) on the version yet; look again")
+    return f"attached {version} ({build}) to version {version}"

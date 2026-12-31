@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import pathlib
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -32,6 +33,16 @@ RED_WRITES = ("reviewSubmissions", "reviewSubmissionItems",
 #: TestFlight testers, groups, public links and Beta App Review: `ios.beta` only (lib/ios_asc/beta.py).
 BETA_WRITES = ("betaGroups", "betaTesters", "betaAppLocalizations", "betaBuildLocalizations",
                "betaAppReviewDetails", "betaAppReviewSubmissions", "builds")
+
+
+#: App Store version states in which the listing and the attached build can still be changed.
+EDITABLE = ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
+
+
+def setting(key: str):
+    """One of Herald's settings, or None."""
+    out = subprocess.run(["herald", "config", "get", key], capture_output=True, text=True).stdout
+    return json.loads(out or "null")
 
 
 class AscError(RuntimeError):
@@ -97,8 +108,7 @@ class Client:
         return d[0]
 
     def editable_version(self, app_id: str) -> dict:
-        states = "PREPARE_FOR_SUBMISSION,DEVELOPER_REJECTED,REJECTED,METADATA_REJECTED,INVALID_BINARY"
-        d = self.get(f"/v1/apps/{app_id}/appStoreVersions?filter[appStoreState]={states}&limit=5")["data"]
+        d = self.get(f"/v1/apps/{app_id}/appStoreVersions?filter[appStoreState]={','.join(EDITABLE)}&limit=5")["data"]
         if not d:
             raise AscError("no editable version; add a new version in App Store Connect")
         return d[0]
