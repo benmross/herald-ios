@@ -29,7 +29,7 @@ three times with a sleep before concluding anything is wrong.
 - The App Store Connect API key's identifiers are in secrets.json under
   `appstore` (`issuer_id`, `key_id`, `key_path`). A session never needs to read
   them: `lib/ios_asc/client.py` loads them for API calls, and `ios.testflight`
-  reads them inside Herald after the user's tap. Never print them, and never pass
+  reads them inside Herald when it uploads. Never print them, and never pass
   them to xcodebuild or altool by hand; Herald's guard blocks that and it costs the
   user a second tap.
 - `scripts/asc.py` in this skill is a working authenticated client. Import it
@@ -88,8 +88,7 @@ container.** Since iOS 26 an action sheet on iPhone is a popover pointing at the
 the modifier hangs off. Attached to a whole screen, it points at that screen's frame and
 lands somewhere arbitrary: over a Start button, mid-list. It looked right on earlier
 iOS (a bottom sheet ignores its anchor), which is why code written before iOS 26 and
-simulator checks of a different screen miss it. Bubble Wrapped hit it twice (party's
-End the party, Settings' Erase everything, fixed 9 Dec 2026). `.alert` is centred and
+simulator checks of a different screen miss it. `.alert` is centred and
 unaffected. As a popover the cancel button isn't shown; a tap outside cancels. Before
 shipping: `grep -rn confirmationDialog` and check each sits on its button.
 
@@ -131,7 +130,7 @@ wants either, clone from GitHub on the Mac and `git pull` instead of rsyncing.
 
 **Never rely on `-allowProvisioningUpdates` with the API key.** It signs only while
 Xcode has nothing to create on the developer site. An App Group or iCloud
-container is such a thing: Bubble Wrapped's archive failed with "Authentication
+container is such a thing: an archive failed with "Authentication
 failed: bearer token", then fell back to the wildcard team profile, which carries
 neither App Groups nor Associated Domains. `scripts/ios-sign <project> <scheme>
 [appstore|development]` (lib/ios_asc/signing.py) does Xcode's job through the API:
@@ -152,23 +151,33 @@ otherwise need nothing from the user.
 See `references/publishing.md`. Everything is automatable except creating the
 app record (`apps` allows GET and UPDATE, not CREATE) and the App Group step above.
 
-**TestFlight is one tap (verified 9 December 2026):**
+**TestFlight: build first, then at most one tap (rewritten 30 December 2026):**
 
 ```bash
-scripts/ios-testflight <repo> --project ios/App.xcodeproj --scheme App \
-  [--set SETTING=value] [--exclude path] [--forbid DEBUG_MARKER] [--show]
+scripts/ios-testflight <repo> --project ios/App.xcodeproj --scheme App --attach \
+  [--set SETTING=value] [--exclude path] [--forbid DEBUG_MARKER] [--check-url URL] [--show]
 ```
 
-The repo must be committed; the tap names the app, version, build (default: one
-above App Store Connect's highest) and commit. After the tap the performer syncs to
-the Mac, signs, archives, exports, checks bundle id, version and build on the app
-and every extension, the Apple Distribution signer, export compliance and the
-forbidden markers, then uploads with altool and deletes the archive. Run it with
-`run_in_background` (the build takes several minutes after the tap). If the turn
-ends before the tap, the approval id is printed at once and `herald act resume <id>`
-finishes it from a later turn; never ask twice. Then wait for processing with
-`testflight.processed(Client(), bundle_id, version, build)` in a background command.
-Logs: `~/.herald/logs/ios-testflight/`.
+Run it with `run_in_background`, and never write a script of your own around it. In order:
+
+1. It syncs by checksum and compares the Mac's copy with the commit, file by file, before and
+   after the archive. It signs, exports, and checks bundle id, version and build on the app and
+   every extension, the Apple Distribution signer, export compliance and the forbidden markers.
+   `--check-url` also wants that address in the built Info.plist, and an answer from it.
+2. The build is kept: the payload and a record of what was built from which commit are in
+   `~/.herald/run/ios-testflight/`. If anything stops later, `--prepared <payload.json>` goes on
+   from there. Building the same app again replaces the kept IPA on the Mac.
+3. It uploads at once when the app's no-tap entry allows it. Otherwise it says why not, asks
+   for one tap with the same reason in it (open for 12 hours), prints the commands for after the
+   tap, and ends. The checkout may move on meanwhile. Never ask twice or rebuild while it is open.
+4. `--attach` queues `scripts/ios-attach`, a job on Herald's machine that waits for Apple, puts
+   the build on the App Store version of the same number and wakes you. It never submits.
+
+**Uploads without a tap** are the user's decision, per app, in `ios.testflight_no_tap`; never
+add or loosen an entry without being asked. They reach internal testers only and are logged as amber.
+What an entry holds and every condition: `lib/ios_asc/notap.py`. If a check fails, fix its cause or
+take the tap; never change the gate to get past it. App Review, external testers and releases
+always take a tap. Logs: `~/.herald/logs/ios-testflight/`.
 
 To let people install it, `scripts/ios-beta internal`, then `external` (Beta App Review and the
 public link), each one tap; see `references/publishing.md`, TestFlight.

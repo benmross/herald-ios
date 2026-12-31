@@ -32,9 +32,13 @@ herald ext setup ios
   that each cost a full build cycle the first time.
 - `ios-new <Name> [bundle-id]`: a buildable iPhone-only SwiftUI project.
 - `ios-run <project-dir> [scheme]`: build, sign and publish an install link.
-- `ios-testflight <repo> --project ... --scheme ...`: one tap builds the checkout's
-  commit, signs it, checks it (version, signer, export compliance, debug markers)
-  and uploads it to TestFlight. The key ids are read inside Herald after the tap.
+- `ios-testflight <repo> --project ... --scheme ...`: builds the checkout's commit, signs it,
+  checks it (that the Mac compiled exactly this commit, version, signer, export compliance, debug
+  markers) and keeps the result. Then it asks for one tap and uploads those bytes to TestFlight.
+  An interrupted upload goes on without a new build.
+- `ios-attach <bundle-id> <version> <build>`: waits until Apple has processed a build and puts it
+  on the App Store version of the same number. `ios-testflight --attach` queues it.
+- `ios-review-watch <bundle-id> <version>`: says when Apple's review state changes.
 - `ios-beta status|internal|external`: what lies between an uploaded build and people
   installing it. `internal` makes a group that gets every build, with the account holder in
   it. `external` sets the beta description, review contact and group, submits the build to
@@ -50,5 +54,25 @@ herald ext setup ios
 - `ios-asc status|draft|submit`: App Store Connect listing status and drafts.
   `submit` is a red action: it shows exactly what Apple would receive and waits
   for your tap.
+
+## Uploads without a tap
+
+By default every upload waits for a tap. For an app whose internal testers are your own, you
+can let uploads through when your test gate passed:
+
+```bash
+herald config set ios.testflight_no_tap '{"com.example.app": {
+  "gate": "tools/gate.sh --check", "origin": "https://github.com/example/app.git"}}'
+```
+
+`gate` runs in the checkout and must exit 0 only when exactly that code passed your tests.
+`origin` is the repository the app is built from. An upload then goes out alone only if, at that
+moment, the checkout is clean and at the commit that was built, that commit is on a branch of
+`origin`, the gate passes, the signed app passes every check, and no external group could get the
+build. If one of these fails you are asked for a tap, and told which. Optional: `settings`, the
+build settings an upload may set with `--set`, and `forbid`, text the app must never contain.
+These uploads are in Herald's actions log. App Review, external testers and releases always need a tap.
+
+The gate is only as good as who can change it: keep it in the repository, where a change to it shows.
 
 Settings are listed in `herald-extension.json` and asked by `herald ext setup ios`.

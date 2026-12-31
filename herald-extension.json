@@ -1,7 +1,7 @@
 {
   "name": "ios",
-  "description": "Build, test, sign and ship native iOS apps from a machine without Xcode, by driving a Mac over SSH: new projects, tap-to-install builds on your phone, one-tap TestFlight uploads, signing through the App Store Connect API, and App Store listings with a tapped submission.",
-  "version": "0.2.0",
+  "description": "Build, test, sign and ship native iOS apps from a machine without Xcode, by driving a Mac over SSH: new projects, tap-to-install builds on your phone, TestFlight uploads after one tap (or none for your own testers, behind your test gate), signing through the App Store Connect API, and App Store listings with a tapped submission.",
+  "version": "0.3.0",
   "enabled": true,
   "provides_capabilities": [],
   "setup": [
@@ -43,6 +43,17 @@
       "required": false,
       "prompt": "Folder the install pages are written to",
       "default": "~/ota"
+    },
+    {
+      "key": "ios.testflight_no_tap",
+      "required": false,
+      "prompt": "Apps whose TestFlight builds may go to your own internal testers without a tap once your test gate passed (README.md, Uploads without a tap)",
+      "example": "{\"com.example.app\": {\"gate\": \"tools/gate.sh --check\", \"origin\": \"https://github.com/example/app.git\"}}"
+    },
+    {
+      "key": "ios.herald_machine",
+      "required": false,
+      "prompt": "The name `herald devices` has for the machine Herald runs on, if devices.machines does not mark one as local"
     },
     {
       "key": "ios.node_bin",

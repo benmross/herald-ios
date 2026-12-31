@@ -19,7 +19,8 @@ get("certificates"); get("profiles"); get("bundleIds")
   what still blocks submission. Read only. Verified against Emulsion's real listing.
 - `scripts/ios-asc draft <listing.json>` writes the draft: store text, app name and subtitle,
   privacy URL, the attached build, screenshots and App Review contact details. The JSON
-  shape is in `lib/ios_asc/draft.py`. It is checked for Apple's length limits and for em
+  shape is in `lib/ios_asc/draft.py`; give only the blocks to change (just `review` for new
+  review notes). It is checked for Apple's length limits, review notes included, and for em
   dashes first. Drafts only change the user's own App Store Connect page. **The write paths are
   unit tested but have not yet run against Apple's API**, so the first real use should be
   watched, and a failure should be reported with the API's message.
@@ -33,6 +34,8 @@ get("certificates"); get("profiles"); get("bundleIds")
   beyond one app-version item or anything no longer Waiting for Review.
   Upload and verify the replacement first; after withdrawal, attach it with
   `ios-asc draft`, verify readiness, then use the usual `ios-asc submit` tap.
+- `scripts/ios-review-watch <bundle-id> <version> --queue` watches a submitted version and wakes
+  you when Apple's answer is in.
 - Creating the app record is still web UI only.
 
 ## Order of operations
@@ -53,7 +56,8 @@ get("certificates"); get("profiles"); get("bundleIds")
      title has to be unique. "Emulsion" was taken; the app is still Emulsion on
      the phone and "Emulsion: Grain Wallpaper" in the store.
    - **SKU is permanent.** Use the bundle ID so everything is keyed alike.
-5. **Archive and upload.** `scripts/ios-testflight` (one tap). See Signing below.
+5. **Archive and upload.** `scripts/ios-testflight` (one tap, or none for internal testers when
+   the user has set that up). See SKILL.md, Publishing, and Signing below.
 6. **Metadata and screenshots.** See the fields section.
 7. **Submit.** Always the user's, every time, no exception.
 
@@ -65,16 +69,17 @@ through the API and writes manual-signing settings; the build keychain on the Ma
 (`~/.config/build-keychain-pw`, unlocked in the same SSH session as the export,
 or codesign fails with errSecInternalComponent) holds the Apple Distribution and
 Development identities; `scripts/ios-testflight` archives, exports, checks and
-uploads after one tap. Xcode's GUI is not needed for any of it.
+uploads. Xcode's GUI is not needed for any of it.
 
 History worth keeping: `-allowProvisioningUpdates` with the API key did work for apps
-without App Groups (Emulsion, Bubble Wrapped through 1.2), which is why it was the
+without App Groups (Emulsion among them), which is why it was the
 documented path; it fails as soon as a target needs an identifier only the portal
 can create.
 
 Bump the build number before any re-upload; build numbers cannot repeat within a
 version (`ios-testflight` picks one above the highest by default). Builds take a few
-minutes to appear; wait for `processingState=VALID` with `testflight.processed`.
+minutes to appear; `scripts/ios-attach <bundle-id> <version> <build> --queue` waits for
+`processingState=VALID` and attaches the build to the version (`ios-testflight --attach` does it for you).
 **Export compliance:** the app's Info.plist needs `ITSAppUsesNonExemptEncryption`
 (`INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` for apps using only the OS's
 encryption), or TestFlight holds the build at Missing Compliance; `ios.testflight`
@@ -116,8 +121,8 @@ DEBUG launch-argument that picks the starting state makes this trivial.
 ## The fields
 
 Write each into its own file, measured against Apple's limit, so pasting is
-mechanical. Limits: name 30, subtitle 30, promotional text 170, keywords 100,
-description 4000.
+mechanical. Limits: name 2 to 30, subtitle 30, promotional text 170, description and what's
+new 4000 characters; keywords 100 and review notes 4000 bytes, so accents count double.
 
 - **No hard line wraps in prose fields.** App Store Connect wraps text itself.
   Writing the copy at 76 columns in Markdown and pasting it bakes mid-sentence

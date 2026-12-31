@@ -62,7 +62,7 @@ class Payload(unittest.TestCase):
           "bundle_id": "com.example.app", "version": "1.3", "build": 33}
 
     def test_a_good_payload_passes(self):
-        testflight._check(dict(self.ok, settings={"BW_URL": "https://x"}, forbid=["DEBUG"]))
+        testflight._check(dict(self.ok, settings={"APP_URL": "https://x"}, forbid=["DEBUG"]))
 
     def test_bad_payloads_are_refused(self):
         for bad in ({"commit": "abc"}, {"build": 0}, {"build": "33"}, {"version": "1.3 beta"},

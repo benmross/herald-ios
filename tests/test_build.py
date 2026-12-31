@@ -66,6 +66,12 @@ class Sources(Repo):
             (self.mac / name).write_text("x")
         self.assertEqual(self.compare()["extra"], ["ios/Sources/Old.swift"])
 
+    def test_a_folder_the_mac_spells_differently_is_still_compared(self):
+        (self.mac / "ios/Sources").rename(self.mac / "ios/sources")
+        self.assertEqual(self.compare(), {"changed": [], "missing": [], "extra": []})
+        (self.mac / "ios/sources/A.swift").write_text("old")
+        self.assertEqual(self.compare()["changed"], ["ios/Sources/A.swift"])
+
     def test_files_git_stores_differently_are_compared_with_the_checkout(self):
         (self.repo / ".gitattributes").write_text("*.txt text eol=crlf\n")
         (self.repo / "ios/note.txt").write_bytes(b"a\r\nb\r\n")

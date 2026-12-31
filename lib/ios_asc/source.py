@@ -71,6 +71,9 @@ def compare(repo: str, commit: str, found: dict[str, str], app_dir: str) -> dict
     missing: committed files of the app's own folder that aren't there (an exclude can do that).
     extra: files there that aren't in the commit, except what Xcode writes itself."""
     want = committed(repo, commit)
+    # A Mac's disk keeps one spelling of Store/ and store/, whichever came first.
+    absent = {f.casefold(): f for f in want if f not in found}
+    found = {f if f in want else absent.get(f.casefold(), f): sha for f, sha in found.items()}
     inside = "" if app_dir in ("", ".") else app_dir.rstrip("/") + "/"
     made = lambda path: any(part in TOOL_MADE or part.endswith(".xcworkspace") for part in path.split("/"))  # noqa: E731
     return {"changed": sorted(f for f in found if f in want and found[f] != want[f]

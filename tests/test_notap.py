@@ -23,6 +23,11 @@ def git(repo, *args):
                            "-c", "commit.gpgsign=false", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def make_origin(path):
+    git(path.parent, "init", "-q", str(path))
+    git(path, "config", "receive.denyCurrentBranch", "ignore")
+
+
 class Fake(Client):
     """App Store Connect with one app. `assigned` is what the build is already given to."""
 
@@ -50,7 +55,7 @@ class NoTap(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.origin, self.repo = self.tmp / "origin.git", self.tmp / "app"
-        git(self.tmp, "init", "-q", "--bare", str(self.origin))
+        make_origin(self.origin)
         git(self.tmp, "init", "-q", "-b", "main", str(self.repo))
         self.commit_file("Sources/A.swift", "let a = 1\n")
         git(self.repo, "remote", "add", "origin", str(self.origin))
@@ -137,6 +142,12 @@ class NoTap(unittest.TestCase):
         [row] = self.rows()
         self.assertEqual(row["tier"], "amber")
         self.assertIn("could not confirm", row["summary"])
+
+    def test_a_log_that_fails_afterwards_does_not_look_like_a_failed_upload(self):
+        with patch.object(notap, "log_end", side_effect=RuntimeError("locked")):
+            summary, _ = testflight.perform(Fake(), self.payload)
+        self.assertIn("still says Uploading", summary)
+        self.assertIn("Uploading Example 1.4 (54)", self.rows()[0]["summary"])
 
     def test_nothing_is_uploaded_when_it_cannot_be_logged(self):
         with patch.object(db, "record_action", side_effect=RuntimeError("no database")), self.assertRaises(RuntimeError):
@@ -274,7 +285,7 @@ class NoTap(unittest.TestCase):
     def test_another_repository_with_a_gate_of_its_own(self):
         """A repository made for the purpose: its own origin, everything pushed there, a gate that always passes."""
         other, its_origin = self.tmp / "other", self.tmp / "other.git"
-        git(self.tmp, "init", "-q", "--bare", str(its_origin))
+        make_origin(its_origin)
         git(self.tmp, "init", "-q", "-b", "main", str(other))
         self.repo = other
         self.commit_file("tools/gate.sh", "exit 0\n")

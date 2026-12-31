@@ -230,11 +230,16 @@ def perform(c: Client, p: dict) -> tuple[str, str]:
             notap.log_end(row, "Tried and could not confirm uploading", name, p, gate, f"commit {p['commit']}")
         raise
     delivery = (re.search(r"Delivery UUID: ([0-9a-f-]+)", up) or [None, "?"])[1]
+    unlogged = ""
     if gate:
-        notap.log_end(row, "Uploaded", name, p, gate, f"delivery {delivery}, commit {p['commit']}")
+        try:
+            notap.log_end(row, "Uploaded", name, p, gate, f"delivery {delivery}, commit {p['commit']}")
+        except Exception as exc:  # noqa: BLE001  (it is uploaded; saying it failed would send it twice)
+            unlogged = f" (action {row} in the log still says Uploading: {exc})"
     exts = len(facts.get("extension", []))
     summary = (f"Uploaded {name} {p['version']} ({p['build']}) to App Store Connect "
                f"from {p['commit'][:7]}" + (f", with {exts} extension{'s' * (exts != 1)}" if exts else ""))
+    summary += unlogged
     return summary, f"delivery {delivery}"
 
 

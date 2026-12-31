@@ -123,12 +123,12 @@ def _pushed(e: dict, p: dict) -> None:
     run = lambda *a: subprocess.run(["git", *a], cwd=tmp, env=env, capture_output=True, text=True,  # noqa: E731
                                     stdin=subprocess.DEVNULL, timeout=300)
     with tempfile.TemporaryDirectory(prefix="ios-pushed-") as tmp:
-        run("init", "-q", "--bare")
+        run("init", "-q")
         run("remote", "add", "origin", e["origin"])
-        got = run("fetch", "-q", "--filter=tree:0", "origin", "+refs/heads/*:refs/heads/*")
+        got = run("fetch", "-q", "--filter=tree:0", "origin", "+refs/heads/*:refs/pushed/*")
         if got.returncode:
             raise AscError("its origin could not be read, so it isn't known whether the commit is pushed")
-        if not run("for-each-ref", "--contains", p["commit"], "--count=1").stdout.strip():
+        if not run("for-each-ref", "--contains", p["commit"], "--count=1", "refs/pushed/").stdout.strip():
             raise AscError(f"{p['commit'][:7]} is not pushed to its origin")
 
 
